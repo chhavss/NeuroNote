@@ -2,3 +2,7 @@
 User-agent: *
 Disallow: /api/
 Disallow: /admin/
+Disallow: /workspace
+Disallow: /thank-you
+
+Sitemap: https://neuronote.example/sitemap.xml
