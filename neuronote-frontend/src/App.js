@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { LegalModal, LegalFooter, CookieBanner } from "./LegalPages";
 
 const getToken  = () => localStorage.getItem("nn_token");
 const saveToken = (t) => localStorage.setItem("nn_token", t);
@@ -70,6 +71,7 @@ const makeGlobalStyles = (theme) => `
   @import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Sans:wght@300;400;500&display=swap');
   * { margin:0; padding:0; box-sizing:border-box; }
   body { font-family: 'DM Sans', sans-serif; background-color: ${theme.bg}; color: ${theme.text}; transition: background-color 0.3s ease, color 0.3s ease; }
+  :focus-visible { outline: 2px solid ${theme.borderFocus}; outline-offset: 2px; }
   @keyframes float {
     0% { transform: translateY(0) translateX(0) scale(1); opacity:0.6; }
     33% { transform: translateY(-80px) translateX(30px) scale(1.1); opacity:0.3; }
@@ -193,9 +195,18 @@ function SecureThumbnail({ noteId, attachmentId }) {
 function NoteCard({ note, theme, books, handlePinNote, handleDeleteNote, deleteConfirmId, setSelectedNote }) {
   return (
     <div
+      role="button"
+      tabIndex={0}
+      aria-label={`Open note: ${note.title}`}
       onClick={(e) => {
         if (e.target.tagName === "SPAN" || e.target.tagName === "BUTTON") return;
         setSelectedNote(note);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          setSelectedNote(note);
+        }
       }}
       style={{
         background: theme.cardBg,
@@ -224,14 +235,16 @@ function NoteCard({ note, theme, books, handlePinNote, handleDeleteNote, deleteC
           <h4 style={{ fontFamily: "'Syne',sans-serif", color: theme.text, fontSize: 16, fontWeight: 700, margin: 0, paddingRight: 8, overflow: "hidden", textOverflow: "ellipsis", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>
             {note.title}
           </h4>
-          <span
-            onClick={() => handlePinNote(note._id, note.isPinned)}
-            style={{ cursor: "pointer", fontSize: 16, padding: "2px 4px", transition: "transform 0.1s" }}
+          <button
+            type="button"
+            aria-label={note.isPinned ? "Unpin note" : "Pin note"}
+            onClick={(e) => { e.stopPropagation(); handlePinNote(note._id, note.isPinned); }}
+            style={{ background: "none", border: "none", cursor: "pointer", fontSize: 16, padding: "2px 4px", transition: "transform 0.1s" }}
             onMouseEnter={e => e.currentTarget.style.transform = "scale(1.2)"}
             onMouseLeave={e => e.currentTarget.style.transform = "scale(1)"}
           >
             {note.isPinned ? "📌" : "📍"}
-          </span>
+          </button>
         </div>
         <p style={{ color: theme.mutedText, fontSize: 13, whiteSpace: "pre-wrap", overflow: "hidden", textOverflow: "ellipsis", display: "-webkit-box", WebkitLineClamp: 4, WebkitBoxOrient: "vertical", margin: 0 }}>
           {note.content}
@@ -676,6 +689,15 @@ export default function NeuroNote() {
   const [deleteAccountConfirm, setDeleteAccountConfirm] = useState(false);
   const [expandedNoteId, setExpandedNoteId] = useState(null);
   const [expandedBookDropdownOpen, setExpandedBookDropdownOpen] = useState(false);
+  const [legalDoc, setLegalDoc] = useState(null);
+  const [cookieAck, setCookieAck] = useState(() => localStorage.getItem("nn_cookie_ack") === "true");
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [phoneConsent, setPhoneConsent] = useState(false);
+
+  const handleAcceptCookies = () => {
+    localStorage.setItem("nn_cookie_ack", "true");
+    setCookieAck(true);
+  };
   
 
   useEffect(() => {
@@ -766,36 +788,61 @@ export default function NeuroNote() {
 
   const handleRegister = async () => {
     try {
-      if (!nameInput.trim() || !emailInput.trim() || !pwInput.trim()) {
+      const trimmedName = nameInput.trim();
+      const trimmedEmail = emailInput.trim().toLowerCase();
+      if (!trimmedName || !trimmedEmail || !pwInput) {
         showNotif("Please fill all fields.", "error"); return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+        showNotif("Please enter a valid email address.", "error"); return;
+      }
+      if (pwInput.length < 8 || pwInput.length > 72) {
+        showNotif("Password must be between 8 and 72 characters.", "error"); return;
       }
       if (pwInput !== confirmPwInput) {
         showNotif("Passwords don't match!", "error"); return;
       }
+      if (!acceptTerms) {
+        showNotif("Please accept the Terms & Conditions and Privacy Policy.", "error"); return;
+      }
       const res = await fetch(`${API_BASE}/api/auth/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: nameInput, email: emailInput, password: pwInput }),
+        body: JSON.stringify({ name: trimmedName, email: trimmedEmail, password: pwInput }),
       });
       const data = await res.json();
       if (data.error) { showNotif(data.error, "error"); return; }
+      if (!data.token) {
+        showNotif(data.message || "Account created! Please verify your email before logging in.");
+        setPage(PAGES.UNLOCK);
+        return;
+      }
       saveToken(data.token);
       setUserName(data.name); setUserEmail(data.email);
       setEditName(data.name); setEditEmail(data.email);
       setPage(PAGES.NOTES);
     } catch (err) {
-      showNotif(err.message, "error");
+      showNotif(err.message || "Registration failed.", "error");
     }
   };
 
   const handleLogin = async () => {
-    const data = await api.login({ email: unlockInput, password: pwInput });
-    if (data.error) { setShakeKey(k => k+1); setUnlockError(true); showNotif(data.error, "error"); return; }
-    saveToken(data.token);
-    setUserName(data.name); setUserEmail(data.email);
-    setEditName(data.name); setEditEmail(data.email);
-    setUnlockError(false);
-    setPage(PAGES.NOTES);
+    try {
+      const trimmedEmail = unlockInput.trim().toLowerCase();
+      if (!trimmedEmail || !pwInput) {
+        setShakeKey(k => k+1); setUnlockError(true); showNotif("Please enter email and password.", "error"); return;
+      }
+      const data = await api.login({ email: trimmedEmail, password: pwInput });
+      if (data.error) { setShakeKey(k => k+1); setUnlockError(true); showNotif(data.error, "error"); return; }
+      saveToken(data.token);
+      setUserName(data.name); setUserEmail(data.email);
+      setEditName(data.name); setEditEmail(data.email);
+      setUnlockError(false);
+      setPage(PAGES.NOTES);
+    } catch (err) {
+      setShakeKey(k => k+1); setUnlockError(true);
+      showNotif(err.message || "Login failed.", "error");
+    }
   };
 
   const handleLogout = () => {
@@ -811,6 +858,9 @@ export default function NeuroNote() {
 
   const handleChangePassword = async () => {
     if (!changePwOld || !changePwNew) { showNotif("Fill in both fields.", "error"); return; }
+    if (changePwNew.length < 8 || changePwNew.length > 72) {
+      showNotif("New password must be between 8 and 72 characters.", "error"); return;
+    }
     const data = await api.changePassword({ oldPassword: changePwOld, newPassword: changePwNew });
     if (data.error) { showNotif(data.error, "error"); return; }
     setChangePwOld(""); setChangePwNew("");
@@ -994,8 +1044,8 @@ export default function NeuroNote() {
         {PARTICLES.map((p,i) => <FloatingParticle key={i} style={p} isDarkMode={isDarkMode} />)}
         <div style={getBgGrid(theme)} />
         <div style={{ position:"absolute", width:600, height:600, background:`radial-gradient(circle, ${theme.accentGlow} 0%,transparent 70%)`, top:"50%", left:"50%", transform:"translate(-50%,-50%)", pointerEvents:"none" }} />
-        <div style={{ position:"relative", zIndex:10, textAlign:"center", padding:"0 20px", animation:"fadeUp 1s ease" }}>
-          <div style={{ width:72, height:72, borderRadius:20, background: theme.accent, display:"flex", alignItems:"center", justifyContent:"center", margin:"0 auto 28px", boxShadow:`0 0 40px ${theme.accentGlow}`, animation:"pulse-ring 2.5s infinite", fontSize:32, color:"#fff" }}>⚡</div>
+        <main style={{ position:"relative", zIndex:10, textAlign:"center", padding:"0 20px", animation:"fadeUp 1s ease" }}>
+          <div style={{ width:72, height:72, borderRadius:20, background: theme.accent, display:"flex", alignItems:"center", justifyContent:"center", margin:"0 auto 28px", boxShadow:`0 0 40px ${theme.accentGlow}`, animation:"pulse-ring 2.5s infinite", fontSize:32, color:"#fff" }} aria-hidden="true">⚡</div>
           <h1 style={{ fontFamily:"'Syne',sans-serif", fontWeight:800, fontSize:"clamp(52px,10vw,96px)", background: theme.titleGrad, WebkitBackgroundClip:"text", WebkitTextFillColor: isDarkMode ? "transparent" : "unset", color: isDarkMode ? "transparent" : theme.text, backgroundClip:"text", lineHeight:1.05, letterSpacing:"-2px" }}>
             Neuro<br/>Note
           </h1>
@@ -1007,25 +1057,28 @@ export default function NeuroNote() {
               <span key={i} style={{ background: theme.troughBg, border: `1px solid ${theme.border}`, color: theme.text, borderRadius:100, padding:"8px 18px", fontSize:13, fontWeight:500, letterSpacing:"0.05em", backdropFilter:"blur(10px)" }}>{f}</span>
             ))}
           </div>
-          <button onClick={() => setPage(PAGES.CREATE_ACCOUNT)} style={{ padding:"18px 56px", borderRadius:100, border:"none", background: theme.accent, color:"#fff", fontFamily:"'Syne',sans-serif", fontWeight:700, fontSize:18, cursor:"pointer", letterSpacing:"0.05em", boxShadow:`0 8px 32px ${theme.accentGlow}`, transition:"transform 0.2s, box-shadow 0.2s" }}
+          <button type="button" onClick={() => setPage(PAGES.CREATE_ACCOUNT)} style={{ padding:"18px 56px", borderRadius:100, border:"none", background: theme.accent, color:"#fff", fontFamily:"'Syne',sans-serif", fontWeight:700, fontSize:18, cursor:"pointer", letterSpacing:"0.05em", boxShadow:`0 8px 32px ${theme.accentGlow}`, transition:"transform 0.2s, box-shadow 0.2s" }}
             onMouseEnter={e=>{e.currentTarget.style.transform="translateY(-3px)";e.currentTarget.style.boxShadow=`0 16px 48px ${theme.accentGlow}`;}}
             onMouseLeave={e=>{e.currentTarget.style.transform="translateY(0)";e.currentTarget.style.boxShadow=`0 8px 32px ${theme.accentGlow}`;}}>
             Get Started →
           </button>
           <p style={{ color: theme.mutedText, marginTop:20, fontSize:14 }}>
             Already have an account?{" "}
-            <span onClick={() => setPage(PAGES.UNLOCK)} style={{ color: theme.text, fontWeight: "bold", cursor:"pointer", textDecoration:"underline" }}>Login</span>
+            <button type="button" onClick={() => setPage(PAGES.UNLOCK)} style={{ background:"none", border:"none", color: theme.text, fontWeight: "bold", cursor:"pointer", textDecoration:"underline", fontSize:14, padding:0 }}>Login</button>
           </p>
           <div style={{ display:"flex", gap:40, justifyContent:"center", marginTop:64, flexWrap:"wrap" }}>
-            {[["∞","Notes Capacity"],["📚","Books System"],["🔒","Password Lock"]].map(([v,l],i) => (
+            {[["50K","Chars Per Note"],["📚","Books System"],["🔒","Password Lock"]].map(([v,l],i) => (
               <div key={i} style={{ textAlign:"center" }}>
                 <div style={{ fontFamily:"'Syne',sans-serif", fontWeight:800, fontSize:28, color: theme.accent }}>{v}</div>
                 <div style={{ color: theme.mutedText, fontSize:12, letterSpacing:"0.1em", textTransform:"uppercase", marginTop:4 }}>{l}</div>
               </div>
             ))}
           </div>
-        </div>
+        </main>
+        <LegalFooter onOpenDoc={setLegalDoc} theme={theme} />
       </div>
+      <LegalModal docKey={legalDoc} onClose={() => setLegalDoc(null)} theme={theme} />
+      {!cookieAck && <CookieBanner onAccept={handleAcceptCookies} onOpenCookies={() => setLegalDoc("cookies")} theme={theme} />}
     </>
   );
 
@@ -1089,12 +1142,44 @@ export default function NeuroNote() {
             </div>
           </div>
 
-          <button onClick={handleRegister} style={{ width:"100%", padding:"16px", borderRadius:14, border:"none", background:(nameInput.trim()&&pwInput.trim())? theme.accent : "rgba(100,116,139,0.3)", color:"#fff", fontFamily:"'Syne',sans-serif", fontWeight:700, fontSize:16, cursor:(nameInput.trim()&&pwInput.trim())?"pointer":"not-allowed", letterSpacing:"0.05em", transition:"all 0.2s", boxShadow:(nameInput.trim()&&pwInput.trim())?`0 8px 24px ${theme.accentGlow}`:"none" }}>
+          <div style={{ marginBottom: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+            <label style={{ display: "flex", alignItems: "flex-start", gap: 10, fontSize: 13, color: theme.mutedText, cursor: "pointer", lineHeight: 1.4 }}>
+              <input
+                type="checkbox"
+                checked={acceptTerms}
+                onChange={(e) => setAcceptTerms(e.target.checked)}
+                style={{ marginTop: 3, accentColor: theme.accent }}
+              />
+              <span>
+                I agree to the{" "}
+                <button type="button" onClick={() => setLegalDoc("terms")} style={{ background: "none", border: "none", color: theme.text, textDecoration: "underline", cursor: "pointer", padding: 0, fontSize: 13 }}>Terms &amp; Conditions</button>
+                {" "}and{" "}
+                <button type="button" onClick={() => setLegalDoc("privacy")} style={{ background: "none", border: "none", color: theme.text, textDecoration: "underline", cursor: "pointer", padding: 0, fontSize: 13 }}>Privacy Policy</button>
+                {" "}(required).
+              </span>
+            </label>
+            <label style={{ display: "flex", alignItems: "flex-start", gap: 10, fontSize: 12, color: theme.mutedText, cursor: "pointer", lineHeight: 1.4 }}>
+              <input
+                type="checkbox"
+                checked={phoneConsent}
+                onChange={(e) => setPhoneConsent(e.target.checked)}
+                style={{ marginTop: 2, accentColor: theme.accent }}
+              />
+              <span>
+                Optional: I consent to receive SMS/phone security alerts if I choose to add a phone number later (not required).
+              </span>
+            </label>
+          </div>
+
+          <button type="button" onClick={handleRegister} style={{ width:"100%", padding:"16px", borderRadius:14, border:"none", background:(nameInput.trim()&&pwInput.trim()&&acceptTerms)? theme.accent : "rgba(100,116,139,0.3)", color:"#fff", fontFamily:"'Syne',sans-serif", fontWeight:700, fontSize:16, cursor:(nameInput.trim()&&pwInput.trim()&&acceptTerms)?"pointer":"not-allowed", letterSpacing:"0.05em", transition:"all 0.2s", boxShadow:(nameInput.trim()&&pwInput.trim()&&acceptTerms)?`0 8px 24px ${theme.accentGlow}`:"none" }}>
             Create Account →
           </button>
-          <button onClick={() => setPage(PAGES.HOME)} style={{ background:"none", border:"none", color: theme.mutedText, cursor:"pointer", width:"100%", textAlign:"center", marginTop:20, fontSize:14 }}>← Back to home</button>
+          <button type="button" onClick={() => setPage(PAGES.HOME)} style={{ background:"none", border:"none", color: theme.mutedText, cursor:"pointer", width:"100%", textAlign:"center", marginTop:20, fontSize:14 }}>← Back to home</button>
+          <LegalFooter onOpenDoc={setLegalDoc} theme={theme} />
         </div>
       </div>
+      <LegalModal docKey={legalDoc} onClose={() => setLegalDoc(null)} theme={theme} />
+      {!cookieAck && <CookieBanner onAccept={handleAcceptCookies} onOpenCookies={() => setLegalDoc("cookies")} theme={theme} />}
     </>
   );
 
@@ -1138,15 +1223,18 @@ export default function NeuroNote() {
               {unlockError && <p style={{ color:"#ef4444", fontSize:13, marginTop:8, textAlign:"center" }}>Incorrect email or password.</p>}
             </div>
           </div>
-          <button onClick={handleLogin} style={{ width:"100%", padding:"16px", borderRadius:14, border:"none", background: theme.accent, color:"#fff", fontFamily:"'Syne',sans-serif", fontWeight:700, fontSize:16, cursor:"pointer", letterSpacing:"0.05em", boxShadow:`0 8px 24px ${theme.accentGlow}` }}>
+          <button type="button" onClick={handleLogin} style={{ width:"100%", padding:"16px", borderRadius:14, border:"none", background: theme.accent, color:"#fff", fontFamily:"'Syne',sans-serif", fontWeight:700, fontSize:16, cursor:"pointer", letterSpacing:"0.05em", boxShadow:`0 8px 24px ${theme.accentGlow}` }}>
             Sign In →
           </button>
           <p style={{ color: theme.mutedText, marginTop:20, fontSize:14, textAlign:"center" }}>
             Don't have an account?{" "}
-            <span onClick={() => setPage(PAGES.CREATE_ACCOUNT)} style={{ color: theme.text, fontWeight:"bold", cursor:"pointer", textDecoration:"underline" }}>Sign up</span>
+            <button type="button" onClick={() => setPage(PAGES.CREATE_ACCOUNT)} style={{ background:"none", border:"none", color: theme.text, fontWeight:"bold", cursor:"pointer", textDecoration:"underline", fontSize:14, padding:0 }}>Sign up</button>
           </p>
+          <LegalFooter onOpenDoc={setLegalDoc} theme={theme} />
         </div>
       </div>
+      <LegalModal docKey={legalDoc} onClose={() => setLegalDoc(null)} theme={theme} />
+      {!cookieAck && <CookieBanner onAccept={handleAcceptCookies} onOpenCookies={() => setLegalDoc("cookies")} theme={theme} />}
     </>
   );
 
@@ -1608,7 +1696,10 @@ export default function NeuroNote() {
             onDelete={handleDeleteDetailedNote}
           />
         )}
+        <LegalFooter onOpenDoc={setLegalDoc} theme={theme} />
       </div>
+      <LegalModal docKey={legalDoc} onClose={() => setLegalDoc(null)} theme={theme} />
+      {!cookieAck && <CookieBanner onAccept={handleAcceptCookies} onOpenCookies={() => setLegalDoc("cookies")} theme={theme} />}
     </>
   );
 }
